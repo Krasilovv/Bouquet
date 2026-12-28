@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Лілія і піони</title>
+<meta name="claude:search" content="Анімований букет із дрібних літер: біла лілія розкривається серед рожевих, фіолетових і червоних піонів, а потім розсипається. ASCII flower bouquet animation with a white lily and peonies and a code window. Tap the caption to change the text, tap the flowers to replay.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--ink:#f3ebf5;--panel:#110c16;--dim:#7d6d88}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#0c0711;color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid #f0a24a;outline-offset:2px}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#cap{position:fixed;top:14px;left:50%;transform:translateX(-50%);min-height:44px;max-width:92vw;padding:6px 16px;background:none;border:0;font:300 20px/1.4 "Segoe UI",Roboto,system-ui,sans-serif;letter-spacing:.02em;cursor:pointer;white-space:nowrap;overflow:hidden}
+#cur{display:inline-block;width:1.5px;height:1.05em;margin-left:3px;background:currentColor;vertical-align:-.16em}
+#code{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);width:min(94vw,560px);height:min(25vh,220px);background:var(--panel);border:1px solid #2b2034;border-radius:14px;overflow:hidden;font-size:13px}
+#code header{display:flex;align-items:center;gap:7px;height:38px;padding-left:14px;color:var(--dim)}
+#code i{width:10px;height:10px;border-radius:50%}
+#code header span{margin-left:8px;flex:1}
+#x{width:44px;height:38px;border:0;background:none;color:var(--dim);cursor:pointer}
+#view{position:absolute;inset:38px 0 0;overflow:hidden}
+#lines{will-change:transform}
+#lines div{height:21px;line-height:21px;white-space:pre;padding-left:46px;position:relative;color:#cdbfd6}
+#lines div::before{content:attr(data-n);position:absolute;left:0;width:32px;text-align:right;color:#4a3d55}
+#lines .on{background:#22182b}#lines .on::before{color:#cdbfd6}
+.k{color:#e58fb0}.n{color:#f0b06a}.f{color:#8fc7e8}.c{color:#5f7169}
+dialog{width:min(90vw,360px);padding:20px;border:1px solid #3a2a47;border-radius:16px;background:#160e1d;color:var(--ink);font-family:system-ui,sans-serif}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin-bottom:14px}
+dialog input{display:block;width:100%;height:46px;margin-top:4px;padding:0 12px;border:1px solid #4a3659;border-radius:10px;background:#0c0711}
+dialog button{width:100%;height:46px;border:0;border-radius:10px;background:#eef4ee;color:#0b1512;font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="cv" role="img" aria-label="Букет з літер: біла лілія серед піонів"></canvas>
+<button id="cap" aria-label="Змінити напис"><span id="txt"></span><span id="cur"></span></button>
+<section id="code" aria-label="Код анімації">
+  <header><i style="background:#e5534b"></i><i style="background:#e0a63a"></i><i style="background:#3fb950"></i><span>bouquet.js - render()</span><button id="x" aria-label="Сховати код">✕</button></header>
+  <div id="view"><div id="lines"></div></div>
+</section>
+<dialog id="dlg"><form method="dialog">
+  <label>Напис угорі<input id="fcap" maxlength="28" autocomplete="off"></label>
+  <label>Слово, з якого складена квітка<input id="fword" maxlength="24" autocomplete="off"></label>
+  <button>Готово</button>
+</form></dialog>
+<script>
+{
+// ===== Налаштування: змінюй тут =====
+const CFG = { caption: 'для тебя:', word: 'длятебя', fallAt: 13, loop: 17 };
+// ====================================
+try { Object.assign(CFG, JSON.parse(localStorage.getItem('bouquet') || '{}')); } catch {}
+
+const $ = id => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
+const { sin, cos, PI, min, max, abs, hypot, pow, floor, round } = Math;
+const mix = (a, b, k) => a + (b - a) * k, clamp = x => min(1, max(0, x));
+const ease = x => { x = clamp(x); return x * x * x * (x * (x * 6 - 15) + 10); };
+const rnd = i => { const x = sin(i * 127.1 + 11.7) * 43758.5453; return x - floor(x); };
+const CW = 3.1, CH = 5;                                  // розмір клітинки з літерою
+let pid = 0, ids, W, H, D, cols, rows, S, CX, CY, zbuf, rgb, low, lg, img, mask, layer, bg, snap = null;
+
+// Кольори піонів: тінь, основний, світло
+const PINK = [[96, 18, 62], [255, 104, 172], [255, 226, 240]];
+const PURPLE = [[48, 20, 98], [156, 88, 226], [234, 212, 255]];
+const RED = [[78, 4, 18], [226, 30, 56], [255, 170, 160]];
+// Де стоїть кожен піон: x, y, розмір, колір, коли розпускається
+const PEONIES = [
+  [-.50, .47, .40, PINK, 1.0], [.50, -.45, .42, PINK, 1.9],
+  [.02, .74, .40, PURPLE, 1.6], [-.52, -.40, .41, PURPLE, 2.5],
+  [.53, .42, .40, RED, 2.2], [.00, -.70, .43, RED, 1.3],
+];
+
+// --- Ці функції показані у вікні коду, і саме вони малюють букет ---
+function lily(bloom) {
+  for (let i = 0; i < 6; i++) {
+    const inner = i % 2, wide = inner ? 0.265 : 0.19;
+    const line = curve(inner ? 1.04 : 1.12, 90, u =>
+      mix(0.30 - 0.52 * u, 0.20 + 2.05 * pow(u, 1.35), bloom));
+    sheet(line, 40, i * PI / 3,
+      u => wide * pow(sin(PI * pow(u, 0.82)), 0.85) + 0.05 * (1 - u),
+      (u, v, w) => mix(0.75, 0.3, bloom) * w * v * v
+        + 0.028 * bloom * v * v * sin(u * 17 + i * 2 + v),
+      () => 0, white);
+  }
+}
+
+function peony(color, bloom, seed) {
+  const count = [6, 6, 5, 4, 3];
+  for (let j = 0; j < 5; j++) {
+    const q = j / 4, size = mix(1.0, 0.5, q);
+    const line = curve(size, 18, u => mix(0.85 - 1.5 * u,
+      mix(1.15, 0.25, q) + mix(0.40, -0.80, q) * u, bloom));
+    for (let i = 0; i < count[j]; i++) {
+      const id = seed + j * 10 + i;
+      const phi = (i + j * 0.5 + rnd(id) * 0.16) * 2 * PI / count[j];
+      sheet(line, 20, phi,
+        u => mix(0.60, 0.36, q) * pow(sin(PI * mix(0.1, 0.84, u)), 0.7),
+        (u, v, w) => 0.62 * w * v * v + 0.02 * u * sin(v * 5 + id),
+        (u, v) => -u * (0.16 * v * v + 0.03 * sin(v * 7 + id)),
+        (s, u, v) => silk(color, s, u, v, q));
+    }
+  }
+}
+
+function render(t) {
+  zbuf.fill(-1e9); pid = 0;
+  PEONIES.forEach(([x, y, size, color, start], n) => {
+    const grow = ease((t - start + 0.6) / 2.2);
+    const bloom = ease((t - start) / 4);
+    if (!grow) return;
+    pose(x, y, -0.25, size * grow, t * 0.10 + n, 1.12 - y * 0.35, x * 0.5);
+    leaves(n);
+    peony(color, bloom, n * 100);
+  });
+  const open = ease((t - 2.6) / 4.6);
+  pose(0, mix(0.1, -0.1, open), 0.2, 0.74, 0.35 + t * 0.13, mix(0.35, 0.92, open), 0);
+  stem();
+  lily(open);
+  stamens(open);
+  outline();
+  glow();
+}
+// --- кінець показаного коду ---
+
+let ox, oy, oz, sc, yaw, cp, sp, cl, sl;
+function pose(x, y, z, size, turn, pitch, lean) {
+  ox = x; oy = y; oz = z; sc = size; yaw = turn; cp = cos(pitch); sp = sin(pitch); cl = cos(lean); sl = sin(lean);
+}
+const o3 = [0, 0, 0];
+let lift0 = 0;                                           // зсув центру квітки вздовж осі
+function spin(R, y, side, phi) {
+  const c = cos(phi + yaw), s = sin(phi + yaw), x = R * c - side * s, z = R * s + side * c;
+  y -= lift0;
+  const Y = y * cp - z * sp, Z = y * sp + z * cp;
+  o3[0] = ox + sc * (x * cl + Z * sl); o3[1] = oy + sc * Y; o3[2] = oz + sc * (Z * cl - x * sl);
+  return o3;
+}
+function put(px, py, pz, r, gr, b) {
+  const k = S * 3.6 / (3.6 - pz), x = floor((CX + px * k) / CW), y = floor((CY - py * k) / CH);
+  if (x < 0 || y < 0 || x >= cols || y >= rows) return;
+  const o = y * cols + x;
+  if (pz <= zbuf[o]) return;
+  zbuf[o] = pz; ids[o] = pid; rgb[o * 3] = r; rgb[o * 3 + 1] = gr; rgb[o * 3 + 2] = b;
+}
+function curve(size, n, tilt) {                          // профіль пелюстки від основи до кінчика
+  const L = { n, r: [], h: [], t: [] };
+  let r = .03, h = 0;
+  for (let a = 0; a <= n; a++) { const t = tilt(a / n); r += sin(t) * size / n; h += cos(t) * size / n; L.r.push(r); L.h.push(h); L.t.push(t); }
+  return L;
+}
+const buf = new Float32Array(3 * 100 * 60);
+function sheet(L, nv, phi, width, lift, shift, paint) {  // поверхня пелюстки: точки, нормалі, колір
+  const nu = L.n, R = nv + 1; pid++;
+  for (let a = 0, o = 0; a <= nu; a++) {
+    const u = a / nu, w = width(u), c = cos(L.t[a]), s = sin(L.t[a]);
+    for (let b = 0; b <= nv; b++, o += 3) {
+      const v = b / nv * 2 - 1, l = lift(u, v, w), f = shift(u, v);
+      const p = spin(L.r[a] - c * l + s * f, L.h[a] + s * l + c * f, v * w, phi);
+      buf[o] = p[0]; buf[o + 1] = p[1]; buf[o + 2] = p[2];
+    }
+  }
+  for (let a = 0; a <= nu; a++) for (let b = 0; b <= nv; b++) {
+    const o = (a * R + b) * 3, A = (min(nu, a + 1) * R + b) * 3, B = (max(0, a - 1) * R + b) * 3, C = (a * R + min(nv, b + 1)) * 3, E = (a * R + max(0, b - 1)) * 3;
+    const x1 = buf[A] - buf[B], y1 = buf[A + 1] - buf[B + 1], z1 = buf[A + 2] - buf[B + 2], x2 = buf[C] - buf[E], y2 = buf[C + 1] - buf[E + 1], z2 = buf[C + 2] - buf[E + 2];
+    const x = y1 * z2 - z1 * y2, y = z1 * x2 - x1 * z2, z = x1 * y2 - y1 * x2, l = (Math.sqrt(x * x + y * y + z * z) || 1) * (z < 0 ? -1 : 1);
+    const light = max(0, (x * -.62 + y * .50 + z * .60) / l), rim = pow(1 - abs(z / l), 2) * .16;
+    const c = paint(.12 + .84 * pow(light, 1.6) + rim, a / nu, b / nv * 2 - 1);
+    put(buf[o], buf[o + 1], buf[o + 2], c[0], c[1], c[2]);
+  }
+}
+const col = [0, 0, 0];
+function white(s, u, v) {
+  s *= 1 - .34 * pow(1 - abs(v), 10) * (1 - u * .6) - .07 * (1 + cos(v * 22)) * (1 - u);
+  const q = pow(clamp(1 - u / .42), 1.4), hi = pow(clamp(s * 1.35), .7);
+  col[0] = mix(mix(74, 255, hi), 120 * s + 30, q); col[1] = mix(mix(88, 253, hi), 165 * s + 40, q); col[2] = mix(mix(122, 250, hi), 70 * s + 25, q);
+  return col;
+}
+function silk(C, s, u, v, q) {
+  const k = clamp(s * 1.05 * mix(.35, 1.12, pow(u, .8)) + .13 * pow(u, 8) + .10 * u - .03 * cos(v * 16) * (1 - u));
+  for (let i = 0; i < 3; i++) col[i] = k < .55 ? mix(C[0][i], C[1][i], k / .55) : mix(C[1][i], C[2][i], (k - .55) / .45);
+  return col;
+}
+function leaves(n) {
+  const side = PEONIES[n][0];
+  const save = yaw; yaw = 0;
+  for (let i = 0; i < 3; i++) {
+    const phi = Math.atan2(-PEONIES[n][1], side) + (i - 1) * .75 + rnd(n * 7 + i) * .3;
+    sheet(curve(1.42, 26, u => 1.45 + .35 * u), 14, phi, u => .24 * pow(sin(PI * pow(u, .8)), .9), (u, v, w) => .5 * w * v * v - .12, () => 0,
+      (s, u, v) => { const k = s * (1 - .35 * pow(1 - abs(v), 8)) + .1; col[0] = 62 * k + 8; col[1] = 142 * k + 22; col[2] = 84 * k + 22; return col; });
+  }
+  yaw = save;
+}
+function tube(f, n, rad, c) {
+  pid++;
+  for (let a = 0; a <= n; a++) {
+    const k = a / n, [R, y, phi] = f(k), w = (typeof rad === 'function' ? rad(k) : rad), [x0, y0, z0] = spin(R, y, 0, phi);
+    for (let q = -3; q <= 3; q++) for (let e = -2; e <= 2; e++) {
+      const dx = q / 3, dy = e / 2, d = dx * dx + dy * dy; if (d > 1) continue;
+      const s = clamp(.62 - dx * .3 + dy * .2) + .1;
+      put(x0 + dx * w * sc, y0 + dy * w * sc, z0 + w * sc * (1 - d), c[0] * s, c[1] * s, c[2] * s);
+    }
+  }
+}
+function stem() { tube(k => [.10 * k * k, -k * 3.2, 2 - yaw], 260, .036, [96, 150, 78]); }
+function stamens(bloom) {
+  const o = mix(.35, 1, bloom);
+  for (let i = 0; i < 6; i++) {
+    const phi = i * PI / 3 + .5, f = k => [.03 + o * .30 * pow(k, 1.7), .72 * k - .05 * k * k, phi];
+    tube(f, 50, .014, [205, 232, 170]);
+    const [R, y] = f(1);
+    tube(k => [R + (k - .5) * .14 * o, y + .015 - abs(k - .5) * .04, phi], 14, k => .016 + .024 * sin(PI * k), [255, 140, 44]);
+  }
+  tube(k => [.03 * k, .82 * k, 0], 60, .018, [190, 222, 150]);
+  tube(k => [.03, .82 + .02 * k, 0], 3, .046, [214, 236, 150]);
+}
+function outline() {                                     // темніший контур там, де пелюстка лежить за іншою
+  const d = img.data;
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const o = y * cols + x, z = zbuf[o], j = o * 4;
+    if (z < -1e8) { d[j + 3] = 0; continue; }
+    let k = 1;
+    const id = ids[o];
+    for (let r = 1; r < 4; r++) {
+      const e = z + .008 * r, up = o - r * cols, dn = o + r * cols;
+      if ((x >= r && zbuf[o - r] > e && ids[o - r] !== id) || (x + r < cols && zbuf[o + r] > e && ids[o + r] !== id) ||
+          (y >= r && zbuf[up] > e && ids[up] !== id) || (y + r < rows && zbuf[dn] > e && ids[dn] !== id)) { k = .24 + r * .19; break; }
+    }
+    d[j] = rgb[o * 3] * k; d[j + 1] = rgb[o * 3 + 1] * k; d[j + 2] = rgb[o * 3 + 2] * k; d[j + 3] = 255;
+  }
+  lg.putImageData(img, 0, 0);
+}
+function glow() {
+  const L = layer.getContext('2d'), w = cols * CW * D, h = rows * CH * D;
+  L.globalCompositeOperation = 'copy'; L.imageSmoothingEnabled = false; L.drawImage(low, 0, 0, w, h);
+  L.globalCompositeOperation = 'destination-in'; L.drawImage(mask, 0, 0);
+  g.imageSmoothingEnabled = true;
+  g.globalAlpha = .42; g.drawImage(low, 0, 0, w, h);     // м'яка підкладка
+  g.globalAlpha = 1; g.drawImage(layer, 0, 0);
+}
+function fall(t) {                                       // літери розлітаються за вітром
+  const T = t - CFG.fallAt;
+  if (!snap) {
+    render(CFG.fallAt - .001);
+    snap = [];
+    const d = img.data;
+    for (let o = 0; o < cols * rows; o++) if (d[o * 4 + 3]) snap.push([o % cols * CW, floor(o / cols) * CH, `rgb(${d[o * 4]},${d[o * 4 + 1]},${d[o * 4 + 2]})`, rnd(o), rnd(o + 9999)]);
+    return;
+  }
+  for (const [x, y, c, a, b] of snap) {
+    const k = T - (x / W) * .9 - a * .5, life = 1 - max(0, k) / (1.1 + b);
+    if (life <= 0) continue;
+    const m = max(0, k), px = x + m * m * (50 + 90 * a) + sin(m * 4 + b * 9) * 8 * m, py = y - m * (14 + 60 * b) + sin(m * 3 + a * 7) * 12 * m;
+    g.globalAlpha = life; g.fillStyle = c;
+    const s = mix(1.3, 2.3, m ? .4 + b * .6 : .7);
+    g.fillRect(px * D, py * D, s * D, s * D);
+  }
+  g.globalAlpha = 1;
+}
+function drift(t) {                                      // пелюстки на фоні
+  const tint = ['#ffffff', '#ff9cc8', '#b98cf0', '#f0566c'];
+  for (let i = 0; i < 12; i++) {
+    const a = rnd(i + 3), b = rnd(i + 40), s = 9 + 16 * a, x = (b * W + t * s + sin(t * .7 + i) * 14) % (W + 40) - 20, y = (a * H + t * s * 1.3) % (H + 40) - 20, r = 2.5 + 5 * b;
+    g.save(); g.translate(x * D, y * D); g.rotate(t * .5 + i); g.scale(D * r, D * r * .5);
+    g.globalAlpha = .14 + .26 * a; g.fillStyle = tint[i % 4];
+    g.beginPath(); g.moveTo(-1.4, 0); g.quadraticCurveTo(0, -1.3, 1.4, 0); g.quadraticCurveTo(0, 1.3, -1.4, 0); g.fill(); g.restore();
+  }
+}
+function size() {
+  W = innerWidth; H = innerHeight; D = min(2, devicePixelRatio || 1);
+  cv.width = W * D; cv.height = H * D;
+  cols = Math.ceil(W / CW); rows = Math.ceil(H / CH);
+  const bottom = $('code').hidden ? H - 14 : $('code').getBoundingClientRect().top, top = 58;
+  S = min(W * .5, (bottom - top) * .415); CX = W / 2; CY = top + (bottom - top) * .5;
+  zbuf = new Float32Array(cols * rows); rgb = new Float32Array(cols * rows * 3); ids = new Uint16Array(cols * rows);
+  low = Object.assign(document.createElement('canvas'), { width: cols, height: rows }); lg = low.getContext('2d'); img = lg.createImageData(cols, rows);
+  layer = Object.assign(document.createElement('canvas'), { width: cv.width, height: cv.height });
+  mask = Object.assign(document.createElement('canvas'), { width: cv.width, height: cv.height });
+  const m = mask.getContext('2d'), w = [...(CFG.word.replace(/\s/g, '') || '*')];
+  m.font = `700 ${CH * 1.12 * D}px ui-monospace,Menlo,Consolas,"Roboto Mono",monospace`; m.textAlign = 'center'; m.textBaseline = 'middle'; m.fillStyle = '#fff';
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) m.fillText(w[(x + y * 3) % w.length], (x + .5) * CW * D, (y + .5) * CH * D);
+  bg = g.createRadialGradient(CX * D, CY * D, 0, CX * D, CY * D, max(W, H) * .62 * D);
+  bg.addColorStop(0, '#3a1d42'); bg.addColorStop(.5, '#1c0f25'); bg.addColorStop(1, '#0c0711');
+  snap = null;
+}
+
+// Вікно коду показує справжній текст функцій вище
+const src = [lily, peony, render].map(String).join('\n\n').split('\n');
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+$('lines').innerHTML = src.map((l, i) => `<div data-n="${i + 1}">${esc(l).replace(/\b(const|let|for|function|return|if)\b|\b(\d+(?:\.\d+)?)\b|\b([a-zA-Z]+)(?=\()/g, (m, k, n) => `<span class="${k ? 'k' : n ? 'n' : 'f'}">${m}</span>`)}</div>`).join('');
+let line = -1;
+function code(t) {
+  const n = src.length, p = clamp(t / (CFG.loop - 1)) * (n - 1), i = round(p);
+  $('lines').style.transform = `translateY(${-max(0, min(p - 3, n - $('view').clientHeight / 21)) * 21}px)`;
+  if (i !== line) { $('lines').children[line]?.classList.remove('on'); $('lines').children[line = i].classList.add('on'); }
+}
+function frame(t) {
+  g.fillStyle = bg; g.fillRect(0, 0, cv.width, cv.height);
+  drift(t + 20);
+  if (t < CFG.fallAt) {
+    snap = null;
+    if (t > .25) render(t);
+    if (t < 1) { g.globalAlpha = 1 - clamp((t - .25) / .75); g.fillStyle = bg; g.fillRect(0, 0, cv.width, cv.height); g.globalAlpha = 1; }
+  } else fall(t);
+  $('txt').textContent = CFG.caption.slice(0, floor(t / .11));
+  $('cur').style.opacity = t % 1 < .55 ? 1 : 0;
+  code(t);
+}
+let start = performance.now(), still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+function loop(now) {
+  frame(window.flowerTime ?? (still ? 10 : max(0, now - start) / 1000 % CFG.loop));   // window.flowerTime = 8 зупиняє кадр
+  requestAnimationFrame(loop);
+}
+try {                                                    // розгортання на весь екран у Telegram
+  const tg = window.Telegram?.WebApp;
+  tg?.ready(); tg?.expand(); tg?.setHeaderColor?.('#0c0711'); tg?.setBackgroundColor?.('#0c0711'); tg?.disableVerticalSwipes?.();
+} catch {}
+size(); addEventListener('resize', size); requestAnimationFrame(loop);
+
+cv.onclick = () => { still = false; start = performance.now(); };
+$('x').onclick = () => { $('code').hidden = true; $('code').style.display = 'none'; size(); };
+$('cap').onclick = () => { $('fcap').value = CFG.caption; $('fword').value = CFG.word; $('dlg').showModal(); };
+$('dlg').onclose = () => {
+  CFG.caption = $('fcap').value.trim() || CFG.caption; CFG.word = $('fword').value.trim() || CFG.word;
+  try { localStorage.setItem('bouquet', JSON.stringify({ caption: CFG.caption, word: CFG.word })); } catch {}
+  size(); start = performance.now();
+};
+}
+</script>
+</body>
+</html>
